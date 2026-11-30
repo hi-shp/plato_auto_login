@@ -8,6 +8,65 @@ const CalendarTime = require('../../calendar-time.js');
 const source = fs.readFileSync(path.join(__dirname, '../../content.js'), 'utf8');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+test('a single course date needs matching official closing-date evidence', () => {
+  const { cal } = calendar();
+  const row = {querySelector: selector => selector === '.cell-period'
+    ? {textContent: '2026-12-01 23:59'}
+    : selector === '.cell-activity-status' ? {textContent:'미완료'}
+    : {getAttribute: () => '/mod/vod/view.php?id=1', textContent:'익명 영상'}};
+  const doc = {querySelectorAll: () => [row]};
+  const course = {id:'100',name:'익명 강좌'};
+  assert.equal(Object.keys(cal.readCourseVodPeriods(doc,course)).length,0);
+  assert.equal(Object.keys(cal.readCourseVodPeriods(doc,course,{},new Map(),
+    new Map([['1',new Set(['2026-12-2'])]]))).length,0);
+  const item = cal.readCourseVodPeriods(doc,course,{},new Map(),
+    new Map([['1',new Set(['2026-12-1'])]]))['1'];
+  assert.equal(item.dueAt,CalendarTime.parse('2026-12-01 23:59').at);
+  assert.equal(item.startAt,null);
+});
+
+test('overlapping regular-course enrichment shares the HTTP response', async () => {
+  const { cal } = calendar();
+  cal.cachedCourses = [{id:'100',name:'익명 강좌'}];
+  let complete, requests = 0;
+  cal.fetchWithTimeout = async () => { requests++; return new Promise(resolve => { complete=resolve; }); };
+  const due = CalendarTime.parse('2026-12-01 23:59');
+  cal.readCourseVodPeriods = () => ({'1': {dueAt:due.at,timePrecision:'minute'}});
+  const refs = new Map([['1','https://plato.pusan.ac.kr/mod/vod/view.php?id=1']]);
+  const maps = {globalStatusMap:{'1':{courseName:'익명 강좌'}}};
+  const doc = {querySelectorAll:()=>[]};
+  const first = cal.enrichRegularCourseVodTimes(refs,maps,doc,2026,11);
+  const second = cal.enrichRegularCourseVodTimes(refs,maps,doc,2026,12);
+  assert.equal(requests,1);
+  complete({ok:true,redirected:false,text:async()=>'<html></html>'});
+  await Promise.all([first,second]);
+  assert.equal(cal.timeCache['1'].dueAt,due.at);
+});
+
+test('late course periods cannot overwrite a newer refresh', async () => {
+  const { cal } = calendar();
+  cal.cachedCourses = [{id:'100',name:'익명 강좌'}];
+  const pending = [];
+  cal.fetchWithTimeout = () => new Promise(resolve => pending.push(resolve));
+  let dueAt = 'new';
+  cal.readCourseVodPeriods = () => ({'1': {dueAt,timePrecision:'minute'}});
+  const refs = new Map([['1','https://plato.pusan.ac.kr/mod/vod/view.php?id=1']]);
+  const maps = {globalStatusMap:{'1':{courseName:'익명 강좌'}}};
+  const doc = {querySelectorAll:()=>[]};
+  const first = cal.enrichRegularCourseVodTimes(refs,maps,doc,2026,12);
+  cal.navRequestId++;
+  const second = cal.enrichRegularCourseVodTimes(refs,maps,doc,2026,12);
+  assert.equal(pending.length,2);
+  const response = {ok:true,redirected:false,text:async()=>'<html></html>'};
+  pending[1](response);
+  await second;
+  dueAt = 'old';
+  pending[0](response);
+  await first;
+  assert.equal(cal.timeCache['1'].dueAt,'new');
+  assert.equal(cal.timeRequests.size,0);
+});
+
 function calendar() {
   const button = { disabled: false };
   const location = { hostname: 'fixture.invalid', pathname: '/', origin: 'https://fixture.invalid', href: 'https://fixture.invalid/' };

@@ -59,6 +59,8 @@ PLATO의 `fetchCourseStatuses()`는 교과과정 링크와 `/local/ubeclass/my.p
 
 `render()`는 캐시의 월별 날짜 배열을 먼저 보정하고, `CalendarTime`이 로드된 경우에 시각·상태 정보를 갱신합니다. 이전 manifest를 유지한 브라우저에서 새 `content.js`를 읽어도 기본 날짜와 캐시 일정이 남습니다. PLATO는 정규 교과과정, 강좌 활동/과제, Moodle 월간 달력 HTML과 해당 월 활동 상세 페이지의 종료 시각을 파싱합니다. BBITS는 LMS 강좌 VOD의 초 단위 기간과 과제 목록의 분 단위 마감 및 월간 달력을 파싱합니다. `CalendarTime`은 확인된 시각을 서울 시간의 ISO 타임스탬프로 저장하고 날짜별 배치·기한 경과·표시를 계산합니다. 이전 캐시의 날짜만 있는 일정은 시각을 추정하지 않고 `마감 시각 확인 불가`로 표시한 뒤 접속 시 재조회합니다. 완료 항목은 상세 카드에 D-Day 배지를 만들지 않습니다. `calendar.css`의 일부 클래스 선택자는 위젯 ID 밖에서도 일치할 수 있으므로 사이트 DOM 변경 시 충돌을 확인해야 합니다.
 
+정규강좌의 VOD는 기본 달력 렌더링 뒤 `enrichRegularCourseVodTimes()`가 강좌 화면을 최대 4개씩 조회합니다. 같은 강좌의 겹친 요청은 `timeRequests`에서 문서를 공유하고 각 월의 종료 이벤트 근거로 따로 해석합니다. `readCourseVodPeriods()`는 자율강좌와 정규강좌가 함께 사용하는 기간 파서입니다. 날짜·시각 하나만 있는 경우 공식 달력의 `close`/`due` 이벤트 날짜까지 일치해야 종료 시각으로 인정하며, 확인되지 않은 시작일은 마감일로 만들지 않습니다. 별도 저장소 키와 권한은 추가하지 않습니다.
+
 | 저장소 키 | 용도 |
 | --- | --- |
 | `userId`, `userPw`, `popupToggle`, `platoPopupClose`, `platoCalendarToggle` | PLATO 계정과 설정 |

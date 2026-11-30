@@ -860,25 +860,7 @@ const PlatoCalendar = {
         }
         if (courseRes?.ok) {
           const doc = new DOMParser().parseFromString(this.cleanHtmlForParsing(await courseRes.text()), 'text/html');
-          // The official course dashboard exposes every VOD's full start/end
-          // period in one response, unlike the month-clipped calendar cells.
-          doc.querySelectorAll('.grid-row').forEach(row => {
-            const link = row.querySelector('.cell-activity a[href*="/mod/vod/view.php"]');
-            if (!link) return;
-            const url = new URL(link.getAttribute('href'), 'https://plato.pusan.ac.kr');
-            const id = url.searchParams.get('id');
-            if (url.origin !== 'https://plato.pusan.ac.kr' || !/^\d+$/.test(id || '')) return;
-            const points = CalendarTime.parseAll(row.querySelector('.cell-period')?.textContent || '');
-            if (points.length < 2) return; // A start alone is not a deadline.
-            const start = points[0], due = points.at(-1);
-            info.items[id] = { ...info.items[id], modId: id,
-              name: link.textContent.trim(), href: url.href, courseName: c.name, type: '강의',
-              isCompleted: info.items[id]?.isCompleted ?? cachedActivities.get(id)?.isCompleted ?? this.checkIsCompleted(row.querySelector('.cell-activity-status')?.textContent),
-              parsedPeriod: `${start.month}월 ${start.day}일 ~ ${due.month}월 ${due.day}일`,
-              startAt: start.at, startTimePrecision: start.precision,
-              dueAt: due.at, timePrecision: due.precision, originalDueText: due.original,
-              dueYear: due.year, dueMonth: due.month, dueDay: due.day };
-          });
+          Object.assign(info.items, this.readCourseVodPeriods(doc, c, info.items, cachedActivities));
         }
       } catch (err) {
         console.warn('Plato Calendar: course status fetch error for', c.id, err);
@@ -1004,6 +986,89 @@ const PlatoCalendar = {
     return result;
   },
 
+  readCourseVodPeriods(doc, course, knownItems = {}, cachedActivities = new Map(), deadlineDays = new Map()) {
+    const items = {};
+    doc.querySelectorAll('.grid-row').forEach(row => {
+      const link = row.querySelector('.cell-activity a[href*="/mod/vod/view.php"]');
+      if (!link) return;
+      const url = new URL(link.getAttribute('href'), 'https://plato.pusan.ac.kr');
+      const id = url.searchParams.get('id');
+      if (url.origin !== 'https://plato.pusan.ac.kr' || !/^\d+$/.test(id || '')) return;
+      const points = CalendarTime.parseAll(row.querySelector('.cell-period')?.textContent || '');
+      if (!points.length) return;
+      const due = points.at(-1);
+      const sourceDate = due.original.match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
+      // A single timestamp is an end only when the official calendar explicitly
+      // identifies the same activity and date as due. Never reinterpret a start.
+      if (points.length === 1 && (!sourceDate ||
+          !deadlineDays.get(id)?.has(sourceDate.slice(1).map(Number).join('-')))) return;
+      const start = points.length > 1 ? points[0] : null;
+      items[id] = { ...knownItems[id], modId: id, courseId: course.id,
+        name: link.textContent.trim(), href: url.href, courseName: course.name, type: '강의',
+        isCompleted: knownItems[id]?.isCompleted ?? cachedActivities.get(id)?.isCompleted ?? this.checkIsCompleted(row.querySelector('.cell-activity-status')?.textContent),
+        parsedPeriod: start ? `${start.month}월 ${start.day}일 ~ ${due.month}월 ${due.day}일` : `${due.month}월 ${due.day}일`,
+        startAt: start?.at || null, startTimePrecision: start?.precision || null,
+        dueAt: due.at, timePrecision: due.precision, originalDueText: due.original,
+        dueYear: due.year, dueMonth: due.month, dueDay: due.day };
+    });
+    return items;
+  },
+
+  async enrichRegularCourseVodTimes(refs, statusMaps, calDoc, year, month) {
+    const requestId = this.navRequestId;
+    const known = statusMaps.globalStatusMap || {};
+    const deadlineDays = new Map();
+    calDoc.querySelectorAll('td.day li[data-event-eventtype]').forEach(li => {
+      if (!['due', 'close'].includes(li.getAttribute('data-event-eventtype'))) return;
+      const link = li.querySelector('a[href*="/mod/vod/view.php"]');
+      if (!link) return;
+      const url = new URL(link.getAttribute('href'), 'https://plato.pusan.ac.kr');
+      const id = url.searchParams.get('id');
+      const cell = li.closest('td.day');
+      const day = Number(cell?.getAttribute('data-day') || cell?.querySelector('.day-number')?.textContent);
+      if (url.origin !== 'https://plato.pusan.ac.kr' || !/^\d+$/.test(id || '') ||
+          !Number.isInteger(day) || day < 1 || day > new Date(year, month, 0).getDate() ||
+          cell.classList.contains('othermonth') || cell.classList.contains('noday')) return;
+      if (!deadlineDays.has(id)) deadlineDays.set(id, new Set());
+      deadlineDays.get(id).add(`${year}-${month}-${day}`);
+    });
+    const courses = (this.cachedCourses || []).filter(course => course.source !== 'self' &&
+      [...refs].some(([id, href]) => /\/mod\/vod\//.test(href) &&
+        (known[id]?.courseId === course.id || known[id]?.courseName === course.name)));
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < courses.length) {
+        const course = courses[cursor++];
+        const key = `course:${course.id}:${requestId}`;
+        let request = this.timeRequests.get(key);
+        if (!request) {
+          request = (async () => {
+            try {
+              const response = await this.fetchWithTimeout(`https://plato.pusan.ac.kr/course/view.php?id=${course.id}`, {}, 6000);
+              if (!response.ok || (response.redirected && /\/login(?:\/|\.php)/.test(response.url))) return null;
+              return new DOMParser().parseFromString(this.cleanHtmlForParsing(await response.text()), 'text/html');
+            } catch (_) { return null; }
+          })();
+          this.timeRequests.set(key, request);
+        }
+        try {
+          const doc = await request;
+          if (requestId !== this.navRequestId) continue;
+          const items = doc ? this.readCourseVodPeriods(doc, course, known, new Map(), deadlineDays) : {};
+          Object.entries(items).forEach(([id, item]) => {
+            if (!refs.has(id)) return;
+            this.timeCache[id] = { startAt: item.startAt, startTimePrecision: item.startTimePrecision,
+              dueAt: item.dueAt, timePrecision: item.timePrecision, originalDueText: item.originalDueText,
+              dueYear: item.dueYear, dueMonth: item.dueMonth, dueDay: item.dueDay, fetchedAt: Date.now() };
+          });
+        } finally {
+          if (this.timeRequests.get(key) === request) this.timeRequests.delete(key);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, courses.length) }, worker));
+  },
+
   async fetchPreciseTimes(calDoc, statusMaps, year, month) {
     const links = [...calDoc.querySelectorAll('li[data-region="event-item"] a[href*="/mod/"]')]
       .map(link => link.href).sort();
@@ -1028,6 +1093,11 @@ const PlatoCalendar = {
       const dueMonth = item.dueAt ? CalendarTime.seoulParts(item.dueAt).month : Number(due?.[1]);
       if ([month, previousMonth].includes(dueMonth) && item.href) refs.set(item.modId, item.href);
     });
+    // Bulk periods run after the first render, before redundant VOD detail requests.
+    if (this.cachedCourses?.some(course => course.source !== 'self') &&
+        [...refs.values()].some(href => /\/mod\/vod\//.test(href))) {
+      await this.enrichRegularCourseVodTimes(refs, statusMaps, calDoc, year, month);
+    }
     const entries = [...refs].filter(([id, href]) => {
       try {
         const url = new URL(href, location.origin);

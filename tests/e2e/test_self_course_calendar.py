@@ -27,6 +27,10 @@ class SelfCourseHandler(BaseHTTPRequestHandler):
     feedback = False
     feedback_mode = 'done'
     feedback_delay = 0
+    regular = False
+    course_delay = 0
+    single_end = False
+    event_kind = None
 
     def do_GET(self):
         url = urlparse(self.path)
@@ -36,9 +40,13 @@ class SelfCourseHandler(BaseHTTPRequestHandler):
         status = 200
         if url.path == '/fixture':
             body = '<div id="region-main"><div class="open-content"><div class="course_lists" style="height:1800px"></div></div></div>'
+            if cls.regular:
+                body += '<a href="/course/view.php?id=900">익명 정규강좌</a>'
         elif url.path == '/local/ubeclass/my.php':
             body = '<div class="course-info"><h5 class="coursename"><a href="/course/view.php?id=900">익명 자율강좌</a></h5><span>2026-10-12 ~ 2026-12-05</span></div>'
             body += '<div class="course-info"><h5 class="coursename"><a href="/course/view.php?id=901">이전 학기 강좌</a></h5><span>2026-04-01 ~ 2026-06-30</span></div>'
+            if cls.regular:
+                body = ''
             if cls.fail_list:
                 status = 503
         elif url.path == '/report/ublogs/student/activity.php':
@@ -50,8 +58,9 @@ class SelfCourseHandler(BaseHTTPRequestHandler):
         elif url.path == '/mod/assign/index.php':
             body = '<table></table>'
         elif url.path == '/course/view.php':
+            time.sleep(cls.course_delay)
             body = ''.join(f'<div class="grid-row"><div class="cell-activity"><a href="/mod/vod/view.php?id={i}">예시 영상 {i}</a></div>'
-                           f'<div class="cell-period"><span class="csms-text-period">2026-10-12 00:00</span><span class="csms-text-period"> ~ {cls.deadline}</span></div></div>'
+                           f'<div class="cell-period">{cls.deadline if cls.single_end else "2026-10-12 00:00 ~ " + cls.deadline}</div></div>'
                            for i in range(1, 9))
             if cls.fail_course:
                 status = 503
@@ -61,7 +70,7 @@ class SelfCourseHandler(BaseHTTPRequestHandler):
             end = 31 if month == 10 else 29 if month == 11 else 0
             start = 12 if month == 10 else 1
             body = '<table>' + ''.join(f'<tr><td class="day" data-day="{day}"><span class="day-number">{day}</span><ul>'
-                + ''.join(f'<li data-region="event-item" data-event-component="mod_vod" data-event-eventtype="due"><a data-event-id="{i}" href="/mod/vod/view.php?id={i}">예시 영상 {i}</a></li>' for i in range(1, cls.calendar_limit + 1))
+                + ''.join(f'<li data-region="event-item" data-event-component="mod_vod" data-event-eventtype="{cls.event_kind or ("close" if cls.single_end else "due")}"><a data-event-id="{i}" href="/mod/vod/view.php?id={i}">예시 영상 {i}</a></li>' for i in range(1, cls.calendar_limit + 1))
                 + '</ul></td></tr>' for day in range(start, end + 1)) + '</table>'
             if cls.feedback and month == 11:
                 body += '<table>' + ''.join(f'<tr><td class="day" data-day="{day}"><ul><li data-region="event-item" data-event-component="mod_feedback"><a data-event-id="9" href="/mod/feedback/view.php?id=9">예시 만족도 조사 시작</a></li></ul></td></tr>' for day in [15,30]) + '</table>'
@@ -184,6 +193,10 @@ class SelfCourseCalendarTest(unittest.TestCase):
         SelfCourseHandler.feedback = False
         SelfCourseHandler.feedback_mode = 'done'
         SelfCourseHandler.feedback_delay = 0
+        SelfCourseHandler.regular = False
+        SelfCourseHandler.course_delay = 0
+        SelfCourseHandler.single_end = False
+        SelfCourseHandler.event_kind = None
         SelfCourseHandler.requests = []
         self.driver.get(self.origin + '/fixture')
         self.wait_done()
@@ -226,6 +239,61 @@ document.dispatchEvent(new CustomEvent('self-fixture',{detail:{action:arguments[
                         [(a.text, a.get_attribute('textContent'), a.is_displayed()) for a in labels])
         for _ in range(2):
             self.assertEqual(len(self.action('refresh')['items']), 8)
+
+    def test_regular_course_periods_enrich_without_old_video_detail_markup(self):
+        SelfCourseHandler.regular = True
+        SelfCourseHandler.requests = []
+        self.driver.get(self.origin + '/fixture')
+        self.wait_done()
+        result = self.action('november')
+        self.assertEqual(len(result['items']), 8)
+        self.assertTrue(all(a['course'] == '익명 정규강좌' and a['day'] == 29
+                            and '23:59' in a['period'] for a in result['items']))
+        self.assertEqual(sum(a['done'] for a in result['items']), 1)
+        self.assertFalse(any('/mod/vod/view.php' in url for url in SelfCourseHandler.requests))
+
+    def test_slow_regular_course_period_does_not_block_basic_grid(self):
+        SelfCourseHandler.regular = True
+        SelfCourseHandler.course_delay = 0.5
+        self.driver.get(self.origin + '/fixture')
+        self.wait_done()
+        stages = json.loads(self.driver.execute_script('return document.documentElement.dataset.calendarStages'))
+        self.assertGreaterEqual(len(stages), 2)
+        self.assertEqual(stages[0]['grid'], 31)
+        self.assertGreaterEqual(stages[-1]['time'] - stages[0]['time'], 350)
+
+    def test_regular_course_refresh_changes_deadline_and_keeps_it_on_failure(self):
+        SelfCourseHandler.regular = True
+        self.driver.get(self.origin + '/fixture')
+        self.wait_done()
+        self.action('november')
+        SelfCourseHandler.deadline = '2026-11-28 22:30'
+        result = self.action('refresh')
+        self.assertTrue(all(a['day'] == 28 and '22:30' in a['period'] for a in result['items']))
+        SelfCourseHandler.fail_course = True
+        result = self.action('refresh')
+        self.assertEqual(len(result['items']), 8)
+        self.assertTrue(all(a['day'] == 28 and '22:30' in a['period'] for a in result['items']))
+
+    def test_regular_end_only_period_requires_matching_official_due_event(self):
+        SelfCourseHandler.regular = True
+        SelfCourseHandler.single_end = True
+        self.driver.get(self.origin + '/fixture')
+        october = self.wait_done()
+        self.assertEqual(october['items'], [])
+        result = self.action('november')
+        self.assertEqual(len(result['items']), 8)
+        self.assertTrue(all(a['day'] == 29 and a['period'].startswith('마감:')
+                            and '23:59' in a['period'] for a in result['items']))
+
+    def test_regular_single_opening_date_does_not_become_a_precise_deadline(self):
+        SelfCourseHandler.regular = True
+        SelfCourseHandler.single_end = True
+        SelfCourseHandler.event_kind = 'open'
+        self.driver.get(self.origin + '/fixture')
+        self.wait_done()
+        result = self.action('november')
+        self.assertTrue(all(not a.get('due') for a in result['items']))
 
     def test_changed_course_deadline_replaces_fresh_detail_cache(self):
         SelfCourseHandler.fail_details = False
