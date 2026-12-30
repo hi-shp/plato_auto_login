@@ -133,7 +133,7 @@ test('late official SSO function retries until acknowledged and then runs once',
 
 test('official function exceptions remain retryable and password notice is not double clicked', () => {
   const pw = {dataset:{}};
-  const state = page('https://login.pusan.ac.kr/login',{hjsToggle:true},{'a[href*="changeNextPw"]':pw});
+  const state = page('https://login.pusan.ac.kr/login',{hjsToggle:true,hjsPopupClose:true},{'a[href*="changeNextPw"]':pw});
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../../event.js'),'utf8'),state.context);
   state.context.changeNextPw = () => {throw new Error('anonymous fixture');};
   vm.runInContext('attemptLogin()',state.context);
@@ -154,5 +154,17 @@ test('student support does not submit empty credentials, disabled buttons or kno
       {'#btnLogin':submit,'#login_id':user,'#login_pw':password,
        '.alert, .loginerrors, [role="alert"]':mode==='error'?{textContent:'아이디 또는 비밀번호를 확인해주세요'}:null});
     assert.equal(submit.clicks,0,mode);
+  }
+});
+
+test('password reminder follows the popup setting independently of automatic login', () => {
+  for (const enabled of [true,false]) {
+    const pw={dataset:{}};
+    const state=page('https://login.pusan.ac.kr/login',{hjsToggle:!enabled,hjsPopupClose:enabled},
+      {'a[href*="changeNextPw"]':pw});
+    vm.runInContext(fs.readFileSync(path.join(__dirname,'../../event.js'),'utf8'),state.context);
+    let calls=0;state.context.changeNextPw=()=>calls++;
+    vm.runInContext('attemptLogin()',state.context);
+    assert.equal(calls,Number(enabled));
   }
 });

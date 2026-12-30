@@ -55,18 +55,24 @@ const PlatoNotice = {
 
       let state = this.states.get(carousel);
       if (state && this.isDismissed(carousel)) { state.completed = true; continue; }
-      if (state?.completed || (state && Date.now() < state.nextTry)) continue;
+      // A site may reuse the same carousel node for a later notice.
+      if (state?.completed) { this.states.delete(carousel); state = null; }
+      if (state && Date.now() < state.nextTry) continue;
       const permanent = [...carousel.querySelectorAll('.popup-footer .btn-not-show-again[data-not-show-type="2"]')]
         .find(button => /더\s*이상\s*보지\s*않음/.test(button.textContent || '') &&
           this.isRendered(button));
       const safeClose = carousel.querySelector('.splide__slide .btn-close[data-bs-dismiss="modal"]');
       const target = permanent || (!guard && this.isVisible(safeClose) ? safeClose : null);
-      if (!target) continue;
+      if (!target || target.disabled || target.getAttribute('aria-disabled') === 'true') continue;
       state ||= { carousel, attempts: 0, completed: false, nextTry: 0 };
       state.attempts++;
-      state.nextTry = Date.now() + [5000, 15000, 60000, 300000][Math.min(state.attempts - 1, 3)];
+      state.nextTry = Date.now() + [500, 1500, 5000, 15000, 60000][Math.min(state.attempts - 1, 4)];
       this.states.set(carousel, state);
-      target.click(); // PLATO's own click handler saves popupNotShow or removes the carousel.
+      try {
+        target.click(); // The official handler owns persistence and page cleanup.
+      } catch (_) {
+        // A late/broken handler must remain retryable without interrupting login.
+      }
       state.completed = this.isDismissed(carousel);
       if (!state.completed) this.pending.add(state);
       clicked++;

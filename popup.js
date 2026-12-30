@@ -16,9 +16,11 @@ document.addEventListener("DOMContentLoaded", () => {
         bbitsCalendarToggle: document.getElementById("bbitsCalendarToggle")
     };
 
+    const edited = new Set();
+    let restored = false;
     chrome.storage.local.get(Object.keys(fields), (data) => {
         Object.keys(fields).forEach(key => {
-            if (!fields[key]) return;
+            if (!fields[key] || edited.has(key)) return;
             if (fields[key].type === "checkbox") {
                 // platoCalendarToggle 및 bbitsCalendarToggle은 기본값이 true
                 if (key === "platoCalendarToggle" || key === "bbitsCalendarToggle") {
@@ -30,11 +32,12 @@ document.addEventListener("DOMContentLoaded", () => {
                 fields[key].value = data[key] || "";
             }
         });
+        restored = true;
     });
 
     const save = () => {
         const saveData = {};
-        Object.keys(fields).forEach(key => {
+        (restored ? Object.keys(fields) : [...edited]).forEach(key => {
             if (!fields[key]) return;
             saveData[key] = fields[key].type === "checkbox" ? fields[key].checked : fields[key].value;
         });
@@ -49,13 +52,25 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
-    [fields.userId, fields.userPw, fields.hjsId, fields.hjsPw, fields.bbitsId, fields.bbitsPw].forEach(el => {
-        el?.addEventListener("input", save);
+    ["userId", "userPw", "hjsId", "hjsPw", "bbitsId", "bbitsPw"].forEach(key => {
+        const update = () => {
+            edited.add(key);
+            const targets = key === "userId" ? ["hjsId", "bbitsId"] :
+                key === "userPw" ? ["hjsPw", "bbitsPw"] : [];
+            targets.forEach(target => {
+                if (fields[target]) fields[target].value = fields[key].value;
+                edited.add(target);
+            });
+            save();
+        };
+        fields[key]?.addEventListener("input", update);
+        fields[key]?.addEventListener("change", update);
     });
 
     Object.keys(fields).forEach(key => {
         if (fields[key] && fields[key].type === "checkbox") {
             fields[key].addEventListener("change", () => {
+                edited.add(key);
                 save();
                 showStatus(fields[key]);
             });

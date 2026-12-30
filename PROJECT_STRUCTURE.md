@@ -31,11 +31,11 @@ manifest 버전은 한국 작업 날짜 + 1일의 `YYYY.MM.DD`를 사용합니�
 
 ## 주요 호출 흐름
 
-- 팝업의 `DOMContentLoaded` → `chrome.storage.local.get`으로 계정·토글 복원 → 입력/변경 이벤트에서 `chrome.storage.local.set`. 캘린더 표시 토글의 기본값은 `true`입니다. 비밀번호 보기, GitHub·웹스토어 링크 클릭도 여기서 처리합니다.
+- 팝업의 `DOMContentLoaded` → `chrome.storage.local.get`으로 계정·토글 복원 → 입력/변경 이벤트에서 `chrome.storage.local.set`. 캘린더 표시 토글의 기본값은 `true`입니다. PLATO 계정 입력의 `input`·`change`는 같은 ID 또는 비밀번호를 학지시·공유대학에도 복사해 함께 저장합니다. 창을 여는 것만으로 기존 개별 계정을 덮지 않으며, 느린 설정 조회가 사용자 입력을 덮거나 아직 읽지 않은 설정을 지우지 않게 합니다. 비밀번호 보기, GitHub·웹스토어 링크 클릭도 여기서 처리합니다.
 - `content.js` 로드 → `fixVp()`와 `attemptLogin()` 즉시 실행 → DOM 변경을 300ms로 묶는 `MutationObserver` 및 2초 간격 점검이 `attemptLogin()` 재호출. 확장 컨텍스트 무효화 시 중지합니다. 각 로그인 폼에는 `dataset.done`/`autoLoggingIn` 등의 중복 제출 표식을 사용합니다.
-- 학생지원시스템: `content.js`의 `RUN_PNU_FUNC` 이벤트 → MAIN world `event.js` → 사이트의 SSO/비밀번호 변경 안내 함수. `PNU_FUNC_RESULT`의 호출 확인 후에만 중복 방지 표식을 기록합니다. 함수가 늦게 등록되거나 동기 예외가 나면 기존 감시 주기에서 재시도하며, 호출 확인을 인증 성공으로 간주하지 않습니다. `onestop`의 `status=fail`에서는 서버 오류 대화상자를 보존하고 자동 SSO를 중지합니다. 비밀번호 변경 안내는 공식 함수를 한 번만 실행하며, 비어 있는 계정·비밀번호, 비활성 버튼과 확인된 로그인 오류에서는 자동 제출하지 않습니다. `login.pusan.ac.kr`의 계정 입력과 `onestop.pusan.ac.kr`의 팝업 제거·SSO 버튼을 별도로 처리합니다.
-- PLATO: 일반 및 개발 도메인의 로그인 폼 탐색, 오류 메시지에 따른 재시도 중지, 세션 만료 재로그인. 정규 도메인은 클릭 URL → 직접 요청 URL → 세션 만료 전 페이지 → 기본 교과과정 순서로 로그인 후 목적지를 정합니다. `plato_login_intent`와 `plato_auto_login_pending`은 탭별 `sessionStorage`에 최대 5분 유지하고 목적지 도착을 확인한 뒤 정리합니다. 목적지는 HTTPS 정규 PLATO 호스트의 로그인·인증 경로 외로 제한하며 `wantsurl`에도 사용합니다. SSO 도메인을 거쳐 돌아와도 같은 탭의 PLATO 저장소를 읽습니다. 홈 클릭 표식과 캘린더 새로고침 표식 역시 `sessionStorage`에 있습니다. 모든 내부 페이지에서 실제 홈 메뉴를 누른 경우 홈을 1회 유지하고 홈 새로고침은 교과과정으로 이동합니다. 개발 도메인의 기존 URL 복원 동작은 유지합니다. `notice-early.js`는 홈 공지만 첫 표시 전에 숨기고, `notice.js`는 `.modal-ubboard-notice #popup-splide` 및 공식 `data-not-show-type="2"` 버튼을 확인해 처리합니다. 설정 ON 동안 표시 억제를 유지하고 Splide 초기화 후 공식 버튼을 실행합니다. 실패한 요청은 간격을 늘려 재시도하며 캐러셀 제거 후에만 완료로 기록합니다. 설정 OFF·설정 조회 실패·후속 스크립트 누락은 표시 억제를 해제합니다.
-- BBITS: `www.bbits.ac.kr` 모달과 `lms.bbits.ac.kr` 로그인 폼을 따로 처리하고 부산대학교 소속을 선택합니다. 로그인 후 LMS 대시보드에서 캘린더를 초기화합니다.
+- 학생지원시스템: `content.js`의 `RUN_PNU_FUNC` 이벤트 → MAIN world `event.js` → 사이트의 SSO/비밀번호 변경 안내 함수. `PNU_FUNC_RESULT`의 호출 확인 후에만 중복 방지 표식을 기록합니다. 함수가 늦게 등록되거나 동기 예외가 나면 기존 감시 주기에서 재시도하며, 호출 확인을 인증 성공으로 간주하지 않습니다. `onestop`의 `status=fail`에서는 서버 오류 대화상자를 보존하고 자동 SSO를 중지합니다. 비밀번호 변경 안내는 공식 함수를 한 번만 실행하며, 비어 있는 계정·비밀번호, 비활성 버튼과 확인된 로그인 오류에서는 자동 제출하지 않습니다. `login.pusan.ac.kr`의 계정 입력과 `onestop.pusan.ac.kr`의 공지·SSO 버튼을 별도로 처리합니다. `SiteNotice`는 `notice-popup-wrap`·`noticePopup…` 클래스와 공식 `close_btn`이 함께 있는 공지만 닫습니다. 비밀번호 변경 연기 안내는 자동 로그인 토글 대신 학지시 팝업 닫기 토글을 따릅니다.
+- PLATO: 일반 및 개발 도메인의 로그인 폼 탐색, 오류 메시지에 따른 재시도 중지, 세션 만료 재로그인. 정규 도메인은 클릭 URL → 직접 요청 URL → 세션 만료 전 페이지 → 기본 교과과정 순서로 로그인 후 목적지를 정합니다. `plato_login_intent`와 `plato_auto_login_pending`은 탭별 `sessionStorage`에 최대 5분 유지하고 목적지 도착을 확인한 뒤 정리합니다. 목적지는 HTTPS 정규 PLATO 호스트의 로그인·인증 경로 외로 제한하며 `wantsurl`에도 사용합니다. SSO 도메인을 거쳐 돌아와도 같은 탭의 PLATO 저장소를 읽습니다. 홈 클릭 표식과 캘린더 새로고침 표식 역시 `sessionStorage`에 있습니다. 모든 내부 페이지에서 실제 홈 메뉴를 누른 경우 홈을 1회 유지하고 홈 새로고침은 교과과정으로 이동합니다. 개발 도메인의 기존 URL 복원 동작은 유지합니다. `notice-early.js`는 홈 공지만 첫 표시 전에 숨기고, `notice.js`는 `.modal-ubboard-notice #popup-splide` 및 공식 `data-not-show-type="2"` 버튼을 확인해 처리합니다. 설정 ON 동안 표시 억제를 유지하고 Splide 초기화 후 공식 버튼을 실행합니다. 실패한 요청은 0.5초부터 최대 60초까지 간격을 늘려 재시도하며 캐러셀 제거·사이트 숨김 후에만 완료로 기록합니다. 같은 캐러셀 요소가 다시 나타나면 기존 완료 표식을 해제해 재처리합니다. 설정 OFF·설정 조회 실패·후속 스크립트 누락은 표시 억제를 해제합니다.
+- BBITS: `www.bbits.ac.kr`의 `div[data-module="popupuniv"][data-idx]` 공지에서 공식 `just_close` 버튼만 실행합니다. 일반 모달·로그인·입력 폼은 제외하며 배경막과 스크롤을 직접 삭제하지 않습니다. LMS 홈의 확인된 공지 캐러셀은 `PlatoNotice`로 처리합니다. `www.bbits.ac.kr` 모달과 `lms.bbits.ac.kr` 로그인 폼을 따로 처리하고 부산대학교 소속을 선택합니다. 로그인 후 LMS 대시보드에서 캘린더를 초기화합니다.
 
 ## 탭별 로그인 목적지 (v2026.10.14)
 
@@ -71,3 +71,5 @@ PLATO의 `fetchCourseStatuses()`는 교과과정 링크와 `/local/ubeclass/my.p
 | `bbits_calendar_data`, `bbits_calendar_months`, `bbits_calendar_month_timestamps`, `bbits_calendar_last_fetch` | BBITS 일정 캐시 |
 
 실제 사이트 DOM 확인 및 과제 제출의 안전한 중간 단계, 로컬 브라우저 테스트 결과와 추가 확인 항목은 [TESTING.md](./TESTING.md)를 참고하세요.
+
+팝업 토글 저장 변경, `pageshow`, 화면 재활성화 때도 `attemptLogin()`을 재점검합니다. `SiteNotice`의 재시도 상태는 DOM별 WeakMap이며 새 영구 저장 키나 권한은 추가하지 않습니다.

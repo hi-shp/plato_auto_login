@@ -33,7 +33,11 @@ const add=()=>{
  const bind=()=>carousel.querySelector('button').addEventListener('click',()=>{
   state.requests++;
   fetch('/notice-save?scenario='+scenario+'&case='+new URLSearchParams(location.search).get('case'),{method:'POST'})
-   .then(r=>r.json()).then(data=>{if(data.code==='100'){state.saved++;carousel.remove();}});
+   .then(r=>r.json()).then(data=>{if(data.code==='100'){
+    state.saved++;
+    if(scenario==='reuse'&&state.saved===1){carousel.style.display='none';setTimeout(()=>carousel.style.display='block',1800)}
+    else carousel.remove();
+   }});
  });
  if(scenario!=='toggle')setTimeout(()=>{
   carousel.classList.add('is-initialized');
@@ -210,3 +214,9 @@ document.documentElement.dataset.noticeVersion=chrome.runtime.getManifest().vers
         self.wait.until(lambda _: self.state()['visibleFrames'] > 2)
         self.assertEqual(self.state()['requests'], 0)
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, '.modal-ubboard-notice').is_displayed())
+
+    def test_same_initialized_carousel_can_reopen_without_being_skipped(self):
+        self.open('reuse')
+        self.wait.until(lambda _: self.state()['saved'] == 2)
+        self.assertEqual(self.state()['requests'],2)
+        self.assertEqual(self.state()['visibleFrames'],0)

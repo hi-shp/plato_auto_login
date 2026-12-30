@@ -293,6 +293,29 @@ class ExtensionBrowserTest(unittest.TestCase):
         for field in ("platoCalendarToggle", "bbitsCalendarToggle"):
             self.assertFalse(self.driver.find_element(By.ID, field).is_selected())
 
+    def test_popup_credentials_mirror_live_and_persist(self):
+        from selenium.webdriver.common.keys import Keys
+        self.driver.get(f"chrome-extension://{self.driver.extension_id}/popup.html")
+        self.driver.execute_async_script("chrome.storage.local.set({userId:'',userPw:'',hjsId:'separate',hjsPw:'',bbitsId:'',bbitsPw:''},arguments[0])")
+        self.driver.refresh()
+        self.wait.until(lambda d:d.find_element(By.ID,'hjsId').get_attribute('value')=='separate')
+        for field, value in [('userId','fixture-user'),('userPw','fixture-only')]:
+            self.driver.find_element(By.ID,field).send_keys(value)
+            suffix = 'Id' if field.endswith('Id') else 'Pw'
+            for prefix in ('hjs','bbits'):
+                self.assertEqual(self.driver.find_element(By.ID,prefix+suffix).get_attribute('value'),value)
+        self.driver.refresh()
+        self.wait.until(lambda d:d.find_element(By.ID,'bbitsPw').get_attribute('value')=='fixture-only')
+        for prefix in ('user','hjs','bbits'):
+            self.assertEqual(self.driver.find_element(By.ID,prefix+'Pw').get_attribute('type'),'password')
+        self.driver.find_element(By.ID,'hjsId').send_keys('-independent')
+        self.assertEqual(self.driver.find_element(By.ID,'userId').get_attribute('value'),'fixture-user')
+        field=self.driver.find_element(By.ID,'userId')
+        field.send_keys(Keys.CONTROL,'a')
+        field.send_keys(Keys.BACKSPACE)
+        for prefix in ('user','hjs','bbits'):
+            self.assertEqual(self.driver.find_element(By.ID,prefix+'Id').get_attribute('value'),'')
+
     def test_legacy_manifest_missing_helper_still_shows_dates(self):
         extension = self.base / "legacy-manifest"
         make_extension(extension, omit_helpers=True)

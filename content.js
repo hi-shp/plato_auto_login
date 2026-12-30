@@ -2964,6 +2964,43 @@ function runPnuFunction(type) {
   return invoked;
 }
 
+// Close only identified site notices. The site's button owns its backdrop,
+// scroll restoration and optional persistence; never remove generic modals.
+const SiteNotice = {
+  retries: new WeakMap(),
+  close(root, button) {
+    if (!root || !button) return;
+    const visible = el => el.isConnected && getComputedStyle(el).display !== 'none' &&
+      getComputedStyle(el).visibility !== 'hidden' && el.getClientRects().length > 0;
+    if (!visible(root)) { this.retries.delete(root); return; }
+    if (!visible(button) || button.disabled || button.getAttribute('aria-disabled') === 'true') return;
+    const previous = this.retries.get(root);
+    if (previous?.button === button && Date.now() < previous.nextTry) return;
+    const attempts = (previous?.attempts || 0) + 1;
+    this.retries.set(root, {button, attempts, nextTry: Date.now() + [500, 1500, 5000, 15000, 60000][Math.min(attempts - 1, 4)]});
+    try { button.click(); } catch (_) { /* Retry late or failing official handlers. */ }
+    if (!visible(root)) this.retries.delete(root);
+  },
+  handle(site) {
+    if (document.readyState === 'loading') return;
+    const protectedContent = 'form, input[type="file"], input[type="password"], [role="alertdialog"], .alert_popup, .alert2_popup, .confirm_popup, .popup_layer.login';
+    if (site === 'onestop') {
+      document.querySelectorAll('div.notice-popup-wrap[id^="popupWrap"]').forEach(root => {
+        if (![...root.classList].some(name => /^noticePopup\d/.test(name)) || root.querySelector(protectedContent)) return;
+        if ([...root.querySelectorAll('input, select, textarea')].some(input => !['closeDate', 'closecChk'].includes(input.id))) return;
+        this.close(root, root.querySelector('.modal-footer button.close_btn[data-dismiss="modal"]'));
+      });
+    } else if (site === 'bbits') {
+      document.querySelectorAll('div[data-module="popupuniv"][data-idx]').forEach(root => {
+        if (root.querySelector(protectedContent) || root.querySelector('input, select, textarea') || root.matches('.popup_layer.login')) return;
+        this.close(root, root.querySelector('button[data-action="just_close"]'));
+      });
+      if (location.hostname === 'lms.bbits.ac.kr' && /^\/(?:index\.php|my\/(?:index\.php)?)?$/.test(location.pathname) &&
+          typeof PlatoNotice !== 'undefined') PlatoNotice.handle(true);
+    }
+  }
+};
+
 const attemptLogin = () => {
   if (!chrome.runtime?.id) return;
   const navigation = window.__platoNavigation;
@@ -2998,11 +3035,11 @@ const attemptLogin = () => {
       if (host === 'login.pusan.ac.kr' &&
           /아이디.*비밀번호|불일치|일치하지|로그인.*실패|invalid/i.test(errorText)) return;
       if (data.hjsPopupClose) {
-        document.querySelectorAll('div[id^="popup_"], .modal-backdrop').forEach(el => el.remove());
+        SiteNotice.handle('onestop');
       }
 
       const pwBtn = document.querySelector('a[href*="changeNextPw"]');
-      if (data.hjsToggle && pwBtn && !pwBtn.dataset.done) {
+      if (data.hjsPopupClose && pwBtn && !pwBtn.dataset.done) {
         if (runPnuFunction('CHANGE_PW')) pwBtn.dataset.done = "1";
         return;
       }
@@ -3040,7 +3077,7 @@ const attemptLogin = () => {
 
     if (host.includes("bbits.ac.kr")) {
       if (data.bbitsPopupClose) {
-        document.querySelectorAll('[data-action="just_close"], .modal .close, .modal .btn-close').forEach(b => b.click());
+        SiteNotice.handle('bbits');
       }
 
       const isBbitsLoggedIn = !!document.querySelector('[data-action*="logout"], .logout, a[href*="logout"]');
@@ -3388,6 +3425,15 @@ const checkInterval = setInterval(() => {
   }
   attemptLogin();
 }, 2000);
+
+// Settings and lifecycle changes must not wait for a throttled background timer.
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === 'local' && ['platoPopupClose', 'hjsPopupClose', 'bbitsPopupClose'].some(key => key in changes)) attemptLogin();
+});
+window.addEventListener?.('pageshow', attemptLogin);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') attemptLogin();
+});
 
 // 플라토 홈 버튼 클릭 감지: PLATO 내부 어느 페이지든 실제 홈 메뉴 클릭만 기록
 if (window.location.hostname.includes("plato.pusan.ac.kr")) {
